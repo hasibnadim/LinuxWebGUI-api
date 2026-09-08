@@ -1,13 +1,15 @@
-import { Server as SocketIOServer } from "socket.io";
+import type { Server as SocketIOServer } from "socket.io";
 import { handleSSHCommands } from "./handlers";
+import { logger } from "../utils/logger";
 
 export function registerSocketHandlers(io: SocketIOServer): void {
   io.on("connection", (socket) => {
+    logger.debug(`Socket connected: ${socket.id}`);
+
     handleSSHCommands(socket, (sshClient) => {
-      // Callback can be used for additional initialization if needed
-      socket.on("disconnect", async () => {
-        await sshClient.disconnect?.();
-        console.log("Client disconnected:", socket.id);
+      socket.on("disconnect", () => {
+        void sshClient.disconnect().catch(() => undefined);
+        logger.debug(`Socket disconnected: ${socket.id}`);
       });
     });
   });

@@ -1,56 +1,26 @@
 import winston from "winston";
 import { config } from "../config";
-const { combine, timestamp, prettyPrint, label, printf } = winston.format;
 
-const logger = winston.createLogger({
-  level: "info",
-  format: combine(timestamp(), prettyPrint()),
-  // defaultMeta: { service: "request" },
-  transports: [],
+const { combine, timestamp, printf, colorize } = winston.format;
+
+const lineFormat = printf(({ level, message, timestamp: ts }) => {
+  const time =
+    typeof ts === "string" ? new Date(ts).toLocaleTimeString() : String(ts ?? "");
+  const text =
+    typeof message === "string"
+      ? message
+      : message != null
+        ? JSON.stringify(message)
+        : "";
+  return `${time} ${level}: ${text}`;
 });
 
-if (!config.IS_PRODUCTION) {
-  const consolFormate = printf(({ level, message, label, timestamp }) => {
-    let t = new Date(timestamp as unknown as string);
-    // Handle both string messages and structured objects
-    let data = '';
-    if (typeof message === 'string') {
-      data = message; 
-    } else if (typeof message === 'object' && message !== null) {
-      data = `${(message as any).endpoint} | ${(message as any).response?.data?.code} | ${(message as any).request?.byteSize || 0} -> ${(message as any).response?.byteSize || 0}`;
-    } else {
-      data = String(message);
-    }
-    return `${t.toLocaleTimeString()} [${label}] ${level}: ${data}`;
-  });
-  logger.add(
+export const logger = winston.createLogger({
+  level: config.IS_PRODUCTION ? "info" : "debug",
+  format: combine(timestamp(), lineFormat),
+  transports: [
     new winston.transports.Console({
-      format: combine(label({ label: "HTTP" }), consolFormate),
+      format: combine(colorize(), timestamp(), lineFormat),
     }),
-  );
-} else {
-  logger.add(
-    new winston.transports.File({
-      filename: "storage/logs/error.log",
-      level: "error",
-    }),
-  );
-  logger.add(
-    new winston.transports.File({
-      filename: "storage/logs/warn.log",
-      level: "warn",
-    }),
-  );
-  logger.add(
-    new winston.transports.File({
-      filename: "storage/logs/info.log",
-      level: "info",
-    }),
-  );
-}
-const debug = (...args: any[]) => {
-  if (!config.IS_PRODUCTION) {
-    console.debug(...args);
-  }
-};
-export { logger, debug };
+  ],
+});

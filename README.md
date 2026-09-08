@@ -33,13 +33,8 @@ Create a `.env` file based on `.env.example`:
 
 ```env
 PORT=3000
-CORS_ORIGIN=http://localhost:3001
-SSH_HOST=localhost
-SSH_PORT=22
-SSH_USERNAME=
-SSH_PASSWORD=
-SSH_PRIVATE_KEY=
-SSH_PRIVATE_KEY_PASSPHRASE=
+CORS_ORIGIN=https://lxwebgui.web.app
+NODE_ENV=production
 ```
 
 ## Development

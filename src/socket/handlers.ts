@@ -1,54 +1,98 @@
-import { Socket } from "socket.io";
+import type { Socket } from "socket.io";
 import { SSHClient } from "../ssh/client";
-import { executeCommand } from "../ssh/actions";
+import { logger } from "../utils/logger";
+import { clearActionListeners } from "../utils/socket";
+import { errorMessage } from "../utils/sudo";
 import { registerSystemActions } from "./system.action";
+import { registerNetworkActions } from "./network.action";
+import { registerWebserverActions } from "./webserver.action";
+import { registerFsActions } from "./fs.action";
+import { registerDatabaseActions } from "./database.action";
+import { registerTerminalActions } from "./terminal.action";
+import { registerRuntimeActions } from "./runtime.action";
+import { registerDockerActions } from "./docker.action";
+
+type ConnectPayload = {
+  host?: string;
+  port?: number;
+  username?: string;
+  password?: string;
+  privateKey?: string;
+};
+
+function registerDomainActions(client: SSHClient, socket: Socket): void {
+  clearActionListeners(socket);
+  registerSystemActions(client, socket);
+  registerNetworkActions(client, socket);
+  registerWebserverActions(client, socket);
+  registerDatabaseActions(client, socket);
+  registerRuntimeActions(client, socket);
+  registerDockerActions(client, socket);
+  registerFsActions(client, socket);
+  registerTerminalActions(client, socket);
+}
 
 export function handleSSHCommands(
   socket: Socket,
-  cb: (sshClient: SSHClient) => void,
+  onReady: (sshClient: SSHClient) => void
 ): void {
   let sshClient: SSHClient | null = null;
 
-  socket.on("ssh:connect", async (data) => {
+  socket.on("ssh:connect", async (data: ConnectPayload) => {
     try {
-      const { host, port, username, password, privateKey } = data;
+      const host = data?.host?.trim();
+      const username = data?.username?.trim();
+      if (!host || !username) {
+        socket.emit("ssh:error", {
+          message: "Host and username are required",
+        });
+        return;
+      }
+
+      if (sshClient) {
+        await sshClient.disconnect().catch(() => undefined);
+        sshClient = null;
+      }
+
       sshClient = new SSHClient();
+      logger.info(`SSH connecting ${username}@${host}:${data.port || 22}`);
+
       await sshClient.connect({
         host,
-        port: port || 22,
+        port: data.port || 22,
         username,
-        password,
-        privateKey,
+        ...(data.password ? { password: data.password } : {}),
+        ...(data.privateKey ? { privateKey: data.privateKey } : {}),
       });
-      registerSystemActions(sshClient, socket);
 
+      registerDomainActions(sshClient, socket);
       socket.emit("ssh:connected", { success: true });
-      cb(sshClient);
-    } catch {
+      onReady(sshClient);
+    } catch (error) {
+      logger.warn(`SSH connect failed: ${errorMessage(error)}`);
+      sshClient = null;
       socket.emit("ssh:error", {
         message:
-          "Failed to connect to SSH server. please check your credentials and 'openssh-server' package is installed",
+          "Failed to connect to SSH server. Check credentials and that openssh-server is installed.",
       });
     }
   });
 
-  socket.on("ssh:action:listActions", () => {   
+  socket.on("ssh:action:listActions", () => {
     const all = socket
       .eventNames()
-      .filter((event) => String(event).startsWith("ssh:action:"));
+      .map(String)
+      .filter((event) => event.startsWith("ssh:action:"));
     socket.emit("ssh:action:message", all);
   });
 
-
-  socket.on("ssh:execute", async (data) => {
+  socket.on("ssh:execute", async (data: { command?: string }) => {
     try {
-      if (!sshClient) {
-        throw new Error("SSH client not connected");
-      }
+      if (!sshClient) throw new Error("SSH client not connected");
+      const command = data?.command;
+      if (!command) throw new Error("Command is required");
 
-      const { command } = data;
-      const result = await executeCommand(sshClient, command);
-
+      const result = await sshClient.executeCommand(command);
       socket.emit("ssh:output", {
         command,
         stdout: result.stdout,
@@ -56,9 +100,7 @@ export function handleSSHCommands(
         exitCode: result.exitCode,
       });
     } catch (error) {
-      socket.emit("ssh:error", {
-        message: error instanceof Error ? error.message : String(error),
-      });
+      socket.emit("ssh:error", { message: errorMessage(error) });
     }
   });
 
@@ -68,11 +110,10 @@ export function handleSSHCommands(
         await sshClient.disconnect();
         sshClient = null;
       }
+      clearActionListeners(socket);
       socket.emit("ssh:disconnected", { success: true });
     } catch (error) {
-      socket.emit("ssh:error", {
-        message: error instanceof Error ? error.message : String(error),
-      });
+      socket.emit("ssh:error", { message: errorMessage(error) });
     }
   });
 }

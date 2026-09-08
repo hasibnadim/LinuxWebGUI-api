@@ -1,15 +1,16 @@
-import express from 'express';
-import { createServer } from 'http';
-import { Server as SocketIOServer } from 'socket.io';
-import { registerSocketHandlers } from './socket';
-import { routes } from './routes';
-import { corsMiddleware } from './middleware/cors';
-import { config } from './config';
-import { throttle } from './middleware/throttle';
+import { createServer, type Server as HttpServer } from "http";
+import express from "express";
+import { Server as SocketIOServer } from "socket.io";
+import { registerSocketHandlers } from "./socket";
+import { routes } from "./routes";
+import { corsMiddleware } from "./middleware/cors";
+import { config } from "./config";
+import { throttle } from "./middleware/throttle";
+import { logger } from "./utils/logger";
 
 export class Server {
   private app: express.Application;
-  private server: any;
+  private server: HttpServer;
   private io: SocketIOServer;
 
   constructor() {
@@ -18,8 +19,9 @@ export class Server {
     this.io = new SocketIOServer(this.server, {
       cors: {
         origin: config.CORS_ORIGIN,
-        methods: ['GET', 'POST']
-      }
+        methods: ["GET", "POST"],
+      },
+      maxHttpBufferSize: 100 * 1024 * 1024,
     });
 
     this.setupMiddleware();
@@ -30,27 +32,27 @@ export class Server {
   private setupMiddleware(): void {
     this.app.use(throttle);
     this.app.use(corsMiddleware);
-    this.app.use(express.json());
+    this.app.use(express.json({ limit: "2mb" }));
   }
 
   private setupRoutes(): void {
-    this.app.use('/', routes);
+    this.app.use("/", routes);
   }
 
   private setupSocketIO(): void {
     registerSocketHandlers(this.io);
   }
 
-  public async start(port: number): Promise<void> {
+  public start(port: number): Promise<void> {
     return new Promise((resolve, reject) => {
-      this.server.listen(port, () => {
-        console.log(`Server running on port ${port}`);
-        // health api url
-        console.log(`Health API:\t http://localhost:${port}/api/health`);
-        // info
-        console.log(`Info:\t\t http://localhost:${port}/api/info`);
-        resolve();
-      }).on('error', reject);
+      this.server
+        .listen(port, () => {
+          logger.info(`LinuxWeb API listening on :${port}`);
+          logger.info(`Health  http://localhost:${port}/health`);
+          logger.info(`Info    http://localhost:${port}/info`);
+          resolve();
+        })
+        .on("error", reject);
     });
   }
 
